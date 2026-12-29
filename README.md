@@ -1,58 +1,75 @@
 # mi-api
 
-API mínima en Node.js para practicar el ciclo completo de despliegue en local: empaquetar con Docker, desplegar en Kubernetes y crear infraestructura con Terraform contra un emulador de AWS.
+API mínima en Node.js para practicar en local el ciclo de despliegue: Docker, Kubernetes, CI/CD con Jenkins y Terraform contra un emulador de AWS (Floci).
 
-## Qué se ha hecho
+## Qué incluye
 
 - **API HTTP** (`server.js`), sin dependencias externas.
 - **Imagen de contenedor** (`Dockerfile`) basada en `node:22-alpine`.
-- **Script de despliegue** (`deploy.ps1`) con versionado de imagen y rollback automático.
-- **Repositorio ECR** definido con Terraform (`terraform/main.tf`) sobre un AWS emulado en `localhost:4566`.
+- **Pipeline de CI/CD** (`Jenkinsfile`).
+- **Script de despliegue manual** (`deploy.ps1`) con rollback automático.
+- **Repositorio ECR** definido con Terraform (`terraform/main.tf`).
+
+## Flujo
+
+```
+git push -> GitHub -> Jenkins -> Docker -> Kubernetes (EKS emulado)
+```
 
 ## La API
 
 Escucha en el puerto `3000` y responde lo mismo a cualquier ruta y método:
 
 ```json
-{ "mensaje": "Hola desde la version 4", "pod": "<hostname>" }
+{ "mensaje": "<mensaje de server.js>", "pod": "<hostname>" }
 ```
 
-El campo `pod` muestra qué instancia atendió la petición, útil para ver el reparto de tráfico cuando hay varias réplicas. Cada petición se registra en la consola con fecha, método y URL.
+El campo `pod` indica qué réplica atendió la petición. Cada petición se registra en la consola.
 
-Para ejecutarla sin contenedor:
+Para probarla en el clúster:
 
 ```powershell
-node server.js
+kubectl port-forward service/mi-api 8081:80
 ```
 
-## Despliegue
+## Requisitos
 
-### Requisitos
+- Docker y PowerShell
+- `kubectl` y AWS CLI
+- Floci en ejecución (`localhost:4566`) con el clúster `dev-cluster`
+- Contenedor del nodo: `floci-aws-eks-dev-cluster`
+- Deployment y Service `mi-api` creados en el clúster:
 
-- PowerShell
-- Docker
-- `kubectl` apuntando al clúster local
-- Un contenedor en ejecución cuyo nombre contenga `floci-aws-eks-dev-cluste` (el nodo del clúster)
-- Un Deployment llamado `mi-api`, con un contenedor también llamado `mi-api`, ya creado en el clúster
+```powershell
+kubectl create deployment mi-api --image=mi-api:1.0 --replicas=3
+kubectl expose deployment mi-api --port=80 --target-port=3000
+```
 
-### Uso
+La imagen `mi-api:1.0` debe haberse construido e importado antes en el nodo.
+
+## CI/CD con Jenkins
+
+Jenkins corre en Docker (`localhost:8080`) con acceso al socket de Docker. Revisa el repositorio cada 2 minutos aproximadamente (`pollSCM`).
+
+| Etapa | Qué hace |
+|---|---|
+| Checkout SCM | Descarga el código de GitHub |
+| Construir | Crea la imagen `mi-api:jenkins-<número>` |
+| Probar | Revisa la sintaxis con `node --check` |
+| Importar | Carga la imagen en el nodo del clúster |
+| Desplegar | Actualiza el Deployment; si falla, ejecuta `rollout undo` |
+
+El token de GitHub se guarda en las credenciales de Jenkins, nunca en el repositorio. Dar a Jenkins el socket de Docker le otorga control total sobre Docker: usar solo en local.
+
+## Despliegue manual
 
 ```powershell
 .\deploy.ps1 -version <version>
 ```
 
-### Qué hace el script
+## Terraform
 
-1. Localiza el contenedor del nodo del clúster.
-2. Construye la imagen `mi-api:<version>`.
-3. La guarda en `mi-api.tar` y la copia al nodo.
-4. La importa en containerd (`ctr -n k8s.io images import`), sin pasar por un registro.
-5. Actualiza la imagen del Deployment.
-6. Espera el rollout hasta 90 segundos. Si falla, ejecuta `kubectl rollout undo` y termina con error.
-
-## Infraestructura con Terraform
-
-Crea el repositorio ECR `mi-api` en la región `us-east-1` y devuelve su URL en la salida `url_repositorio`. Necesita el emulador de AWS escuchando en `localhost:4566`.
+Crea el repositorio ECR `mi-api` en el emulador.
 
 ```powershell
 cd terraform
@@ -61,11 +78,12 @@ terraform plan
 terraform apply
 ```
 
-Las credenciales `test` / `test` de `main.tf` son valores ficticios para el emulador. Con una cuenta real de AWS no deben escribirse en el código.
+Las credenciales `test` / `test` son ficticias
 
-## Limitaciones actuales y siguientes pasos
+## Limitaciones y siguientes pasos
 
-- El script de despliegue **no usa el repositorio ECR**: importa la imagen directamente en el nodo.
-- Los manifiestos de Kubernetes (Deployment y Service) no están en esta carpeta, así que el entorno no se puede recrear solo con estos archivos.
-- No hay pruebas automatizadas.
-- La carpeta no es un repositorio Git. Al crearlo, conviene excluir `mi-api.tar`, `terraform/.terraform/` y `terraform/terraform.tfstate`.
+- El ECR aún no se usa: la imagen se importa directamente en el nodo.
+- Faltan los manifiestos YAML del Deployment y el Service.
+- Solo se comprueba la sintaxis; no hay pruebas funcionales.
+- Faltan readiness y liveness probes.
+- El Dockerfile de Jenkins no está incluido en este repositorio.
