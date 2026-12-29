@@ -12,6 +12,8 @@ API mínima en Node.js para practicar en local el ciclo de despliegue: Docker, K
 
 ## Flujo
 
+![Diagrama de la arquitectura de mi-api: CI/CD con Jenkins y despliegue en EKS emulado con Floci](docs/modelado_api.jpeg)
+
 ```
 git push -> GitHub -> Jenkins -> Docker -> Kubernetes (EKS emulado)
 ```
